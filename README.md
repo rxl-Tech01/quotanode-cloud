@@ -10,3 +10,17 @@ Flask API dan dashboard untuk menerima telemetri QuotaNode dan menyimpan riwayat
 - Siapkan skema migrations/V001.sql pada database yang dituju sebelum menjalankan uji integrasi.
 
 Untuk pengembangan lokal, pasang dependency dari requirements.txt dan jalankan app.py dari folder ini. Firmware, simulator mandiri, dan data SQLite terdahulu berada di proyek QuotaNode lokal.
+
+## Struktur repo
+
+- app.py memuat Flask dan route API.
+- migrations/ memuat skema PostgreSQL.
+- templates/ dan static/ memuat tampilan dashboard.
+- tests/ memuat pengujian Python dan dashboard.
+
+## Menjalankan tes
+
+Dari root repo, jalankan:
+
+    python -m unittest discover
+    node --test tests/test_dashboard.cjs

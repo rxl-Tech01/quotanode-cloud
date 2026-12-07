@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from database_boundary import DatabaseErrorKind, DatabaseFailure, Reading
 from in_memory_repository import InMemoryReadingRepository
 from sqlite_repository import SQLiteReadingRepository
-from test_sqlite_repository import SCHEMA
+from tests.test_sqlite_repository import SCHEMA
 
 
 class SQLiteRepositoryHardeningTests(unittest.TestCase):

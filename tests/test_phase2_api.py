@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from app import create_app, database, migrate_database, parse_quota
-from test_sqlite_repository import SCHEMA
+from tests.test_sqlite_repository import SCHEMA
 
 
 class Phase2ApiTests(unittest.TestCase):

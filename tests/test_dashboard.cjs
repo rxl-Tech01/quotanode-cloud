@@ -34,7 +34,7 @@ function dashboard(demoMode = false, simulationServer = false) {
     document, console, Intl, AbortController, URLSearchParams,
     fetch: () => new Promise(() => {}), setTimeout() {}, clearTimeout() {}, setInterval() {}
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "static/js/script.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "static", "js", "script.js"), "utf8"), context);
   return { context, elements, run: code => vm.runInContext(code, context) };
 }
 

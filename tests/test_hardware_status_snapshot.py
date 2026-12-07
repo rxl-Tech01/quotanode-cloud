@@ -6,7 +6,7 @@ from database_boundary import DatabaseErrorKind, DatabaseFailure, HardwareStatus
 from hardware_status import HardwareStatus, observe_hardware_status
 from in_memory_repository import InMemoryReadingRepository
 from sqlite_repository import SQLiteReadingRepository
-from test_sqlite_repository import SCHEMA
+from tests.test_sqlite_repository import SCHEMA
 
 
 class SnapshotRepositoryTests(unittest.TestCase):
