@@ -1,4 +1,4 @@
 {
-    "buildCommand":  "case ${VERCEL_ENV:-} in preview) : ;; *) echo Build ini hanya untuk Vercel Preview. \u003e\u00262; exit 1 ;; esac",
-    "$schema":  "https://openapi.vercel.sh/vercel.json"
+    "$schema":  "https://openapi.vercel.sh/vercel.json",
+    "buildCommand":  "case ${QUOTANODE_PREVIEW_BUILD:-}:${VERCEL_ENV:-} in 1:preview|1:) : ;; *) echo Build ini hanya untuk Vercel Preview. \u003e\u00262; exit 1 ;; esac"
 }
