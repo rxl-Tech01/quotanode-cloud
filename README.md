@@ -2,7 +2,7 @@
 
 Repositori backend dan dashboard untuk tugas akhir **Rancang Bangun Gateway IoT dan Dashboard Monitoring Menggunakan Modul A7670E Berbasis AT Command dan USSD**.
 
-ESP32 WROVER mengendalikan modem A7670E untuk membaca sisa kuota SIM by.U dan mengirim telemetri ke API Flask. Dashboard menampilkan status gateway, operator, sinyal, kuota, masa aktif paket, dan riwayat. Tahap pengembangan berikutnya menambahkan fungsi gateway untuk meneruskan pengukuran dari NodeMCU ke server milik node.
+ESP32 WROVER mengendalikan modem A7670E untuk membaca sisa kuota SIM by.U dan mengirim telemetri ke API Flask. Dashboard menampilkan status gateway, operator, sinyal, kuota, masa aktif paket, dan riwayat. Tahap pengembangan berikutnya menambahkan fungsi gateway untuk meneruskan data dari perangkat IoT ke server tujuannya.
 
 ## Daftar isi
 
@@ -27,68 +27,32 @@ ESP32 WROVER mengendalikan modem A7670E untuk membaca sisa kuota SIM by.U dan me
 
 ## Arsitektur sistem
 
-```mermaid
-flowchart TB
-    dht["Sensor DHT"] -.->|"GPIO"| sensorNode["NodeMCU · NODE-001"]
-    sensorNode -.->|"HTTP melalui Wi-Fi lokal"| gateway["Gateway · ESP32 WROVER"]
-    gateway <-->|"UART · perintah AT dan respons"| modem["A7670E · SIM by.U"]
-    modem <-->|"USSD · sisa kuota dan masa aktif"| operator["Layanan USSD by.U"]
-    modem -->|"HTTPS melalui LTE by.U"| cloudApi["API QuotaNode · Flask di Vercel"]
-    cloudApi <-->|"Simpan dan baca telemetri"| storage[("PostgreSQL Neon")]
-    web["Dashboard di browser"] <-->|"HTTPS · status, data terbaru, riwayat"| cloudApi
-    modem -.->|"HTTPS melalui LTE by.U"| sensorApi["API server milik NODE-001"]
+```text
++---------------------------------------+
+| Perangkat IoT (contoh ID: NODE-001)   |
++---------------------------------------+
+                   |
+                   | Kirim data via Wi-Fi lokal
+                   | (rancangan)
+                   v
++---------------------------------------+
+| Gateway QuotaNode                     |
+| ESP32 WROVER -- UART/AT --> A7670E    |
+|                            + SIM by.U |
++---------------------------------------+
+    |
+    +-- HTTPS --> API tujuan perangkat
+    |             (rancangan penerusan data)
+    |
+    +-- HTTPS --> API QuotaNode (Flask di Vercel)
+                  |-- Simpan dan baca: Neon
+                  +-- Sajikan data: Dashboard
 ```
-
-- **Monitoring gateway.** WROVER menjalankan perintah AT melalui A7670E. Modem memakai USSD untuk meminta informasi kuota dan koneksi data seluler untuk mengirim telemetri. Browser mengambil data melalui Flask. Flask yang mengakses database.
-- **Penerusan data sensor.** Garis putus-putus menandai rancangan. Sensor DHT terpasang pada NodeMCU yang terhubung ke Wi-Fi lokal `QuotaNode-Gateway` buatan WROVER. WROVER menerima data pengukuran dan meminta A7670E mengirimkannya ke API milik `NODE-001`. Tujuan HTTPS ditentukan dalam konfigurasi gateway. Jalur ini menggunakan kuota SIM by.U di A7670E.
 
 ## Alur kerja sistem
 
-```mermaid
-flowchart TB
-    subgraph G["Gateway IoT"]
-        direction TB
-        START([Mulai]) --> INIT["Inisialisasi WROVER dan A7670E"]
-        INIT --> TICK["Siklus heartbeat"]
-        TICK --> READY{"Modem merespons?"}
-        READY -->|Tidak| RETRY["Catat gagal, coba pada siklus berikutnya"]
-        RETRY --> TICK
-        READY -->|Ya| STATUS["Cek registrasi jaringan, baca sinyal dan operator sesuai jadwal"]
-        STATUS --> SEND["Kirim heartbeat dan status kuota terbaru"]
-        SEND --> RESULT["Catat kode HTTP atau timeout"]
-        RESULT -->|Belum waktunya USSD| TICK
-        RESULT -->|Jadwal USSD tiba dan waktu cukup| CHECK["Kirim AT+CUSD dan tunggu balasan"]
-        CHECK --> READ{"Kuota berhasil dibaca?"}
-        READ -->|Ya| QUOTA["Ambil sisa kuota dan masa aktif"]
-        READ -->|Tidak| FAIL["Catat gagal atau timeout"]
-        QUOTA --> TICK
-        FAIL --> TICK
-    end
-    subgraph B["Backend Flask"]
-        direction TB
-        RECEIVE["Terima POST /api/data"] --> VALID{"Permintaan valid?"}
-        VALID -->|Tidak| ERROR["Kirim respons kesalahan"]
-        VALID -->|Ya| SAVE["Simpan telemetri"]
-        SAVE --> DB[("Database")]
-        DB -->|Penyimpanan berhasil| CREATED["Balas HTTP 201"]
-        GET["Layani permintaan baca dari dashboard"]
-        GET <-->|Baca telemetri| DB
-    end
-    subgraph W["Website monitoring"]
-        direction TB
-        POLL["Minta status, data terbaru, dan riwayat"] --> SHOW["Tampilkan hasil dan status kuota"]
-        SHOW --> WAIT["Tunggu jadwal penyegaran"]
-        WAIT --> POLL
-    end
-    G -->|Heartbeat melalui HTTPS| B
-    B <-->|Status, data terbaru, dan riwayat| W
-```
-
-1. **Gateway.** WROVER memeriksa apakah modem merespons. Jika siap, WROVER mengecek registrasi jaringan lalu mengirim heartbeat setiap 30 detik. Jika modem tidak merespons atau pengiriman gagal, firmware mencatat kegagalan dan mencoba lagi sesuai jadwal. Cek USSD dijadwalkan setiap 30 menit pada mode pengembangan atau 2 jam pada mode normal. Hasil cek ikut pada heartbeat berikutnya.
-2. **Backend.** Flask memvalidasi permintaan masuk. Pelaporan yang valid disimpan dan mendapat balasan HTTP `201` setelah penyimpanan berhasil. Jika permintaan ditolak, Flask mengirim kode kesalahan ke gateway.
-3. **Dashboard.** Browser meminta status, data terbaru, dan riwayat dari Flask. Halaman menyegarkan data setiap 10 detik selama terbuka.
-
-Dashboard menampilkan **Aman** di atas 2 GB, **Peringatan** pada 1–2 GB, dan **Kritis** di bawah 1 GB. Nilai kosong tampil sebagai **Belum diketahui**. Status pemeriksaan kuota menunjukkan jika pembaruan gagal, terpisah dari status berdasarkan nilai kuota.
+- **Penerusan data perangkat (rancangan).** Perangkat IoT terhubung ke Wi-Fi lokal `QuotaNode-Gateway` yang dibuat WROVER, lalu mengirim data sesuai format gateway. WROVER menerima data dan memakai A7670E untuk meneruskannya lewat jaringan by.U ke API tujuan yang dikonfigurasi di gateway.
+- **Monitoring gateway (sudah diuji).** WROVER memakai A7670E untuk mengecek kuota by.U lewat USSD. Gateway mengirim status dan hasil cek kuota ke API QuotaNode. Flask menyimpannya di Neon dan menyajikannya ke dashboard.
 
 ## Quick start
 
@@ -216,7 +180,7 @@ node --test tests/test_dashboard.cjs
 | Tahap | Langkah | Kriteria lulus |
 | --- | --- | --- |
 | Monitoring gateway | Amati log WROVER saat mengecek kuota by.U dan mengirim heartbeat. Cocokkan hasil dengan pembacaan terbaru di dashboard mode perangkat. | Serial menunjukkan hasil kuota dan masa aktif yang berhasil diambil serta HTTP `201`. Pembacaan yang sesuai terlihat di dashboard. |
-| Sensor melalui Wi-Fi lokal | Kirim 10 paket dari NodeMCU ke gateway dengan sequence 1–10, suhu contoh 27,4 °C, dan kelembapan 65%. | Node menerima 10 respons HTTP `200` dan log gateway mencatat semua sequence. |
+| Sensor melalui Wi-Fi lokal | Kirim 10 paket dari perangkat contoh `NODE-001` (NodeMCU + DHT) ke gateway dengan sequence 1–10, suhu contoh 27,4 °C, dan kelembapan 65%. | Node menerima 10 respons HTTP `200` dan log gateway mencatat semua sequence. |
 | Penerusan ke server node | Setelah uji lokal lulus, kirim paket melalui gateway dan A7670E ke API milik node. | Sequence, suhu, dan kelembapan yang dikirim cocok dengan data baru yang tercatat di server milik node. |
 
 Dua tahap sensor masih berupa rencana uji. Simpan log pengirim dan penerima untuk membuktikan hasil setiap tahap.
