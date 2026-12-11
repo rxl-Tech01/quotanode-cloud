@@ -2,6 +2,17 @@
 
 Flask API dan dashboard untuk menerima telemetri QuotaNode dan menyimpan riwayat di PostgreSQL Neon. Target hostingnya Vercel.
 
+## Progres perangkat
+
+- ESP32 WROVER mengendalikan modem A7670E untuk membaca sisa kuota SIM by.U lewat USSD. Pada uji perangkat, gateway mengirim hasil pembacaan lewat HTTPS dan API QuotaNode merespons HTTP `201`.
+- Dashboard QuotaNode menampilkan status gateway, kekuatan sinyal, sisa kuota, dan masa berlaku kuota.
+
+## Integrasi node sensor
+
+Gateway dirancang untuk meneruskan data sensor. NodeMCU `NODE-001` membaca suhu dan kelembapan dari sensor DHT, lalu mengirim data lewat Wi-Fi lokal ke WROVER. WROVER meneruskan data via A7670E ke API milik node. Dashboard QuotaNode tetap menerima telemetri monitoring gateway.
+
+Tahap berikutnya adalah uji lokal 10 paket bernomor 1–10 dengan suhu contoh 27,4 °C dan kelembapan 65%. Uji lokal lulus jika semua paket mendapat HTTP `200` dan nomor urutnya tercatat di gateway. Pengiriman ke server sensor diuji setelah jalur lokal lulus.
+
 ## Konfigurasi
 
 - Atur QUOTANODE_DB_BACKEND=postgresql pada environment backend.
@@ -9,7 +20,7 @@ Flask API dan dashboard untuk menerima telemetri QuotaNode dan menyimpan riwayat
 - Atur NODE_API_TOKEN untuk autentikasi pengirim telemetri.
 - Siapkan skema migrations/V001.sql pada database yang dituju sebelum menjalankan uji integrasi.
 
-Untuk pengembangan lokal, pasang dependency dari requirements.txt dan jalankan app.py dari folder ini. Firmware, simulator mandiri, dan data SQLite terdahulu berada di proyek QuotaNode lokal.
+Untuk pengembangan lokal, pasang dependency dari requirements.txt dan jalankan app.py dari folder ini. Sketch firmware disimpan di workspace lokal. Simulator mandiri dan data SQLite terdahulu berada di proyek QuotaNode lokal.
 
 ## Struktur repo
 
