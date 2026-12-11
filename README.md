@@ -2,6 +2,36 @@
 
 Flask API dan dashboard untuk menerima telemetri QuotaNode dan menyimpan riwayat di PostgreSQL Neon. Target hostingnya Vercel.
 
+## Alur kerja sistem
+
+```text
+Monitoring kuota (sudah diuji)     Penerusan sensor (rancangan)
+┌──────────────────────────────┐   ┌────────────────────────────────┐
+│ Jaringan seluler by.U        │   │ Sensor DHT + NodeMCU NODE-001  │
+│ Sinyal dan kuota SIM         │   │ Suhu, kelembapan, nomor urut   │
+└─────┬────────────────────────┘   └─────┬──────────────────────────┘
+      │ USSD dan status modem            │ HTTP lewat Wi-Fi lokal
+      ▼                                  ▼
+┌─────┴──────────────────────────────────┴──────────────────────────┐
+│ Gateway QuotaNode                                                 │
+│ ESP32 WROVER mengendalikan A7670E lewat UART dan AT Command       │
+└─────┬──────────────────────────────────┬──────────────────────────┘
+      │ HTTPS via by.U                   │ HTTPS via by.U
+      ▼                                  ▼
+┌──────────────────────────────┐   ┌────────────────────────────────┐
+│ API Flask di Vercel          │   │ API server milik NODE-001      │
+│ POST /api/data               │   │ Menerima data sensor           │
+│ Simpan ke PostgreSQL Neon    │   │ dengan ID dan nomor urut       │
+└─────┬────────────────────────┘   └────────────────────────────────┘
+      │ Telemetri melalui API Flask
+      ▼
+┌──────────────────────────────┐
+│ Dashboard QuotaNode          │
+└──────────────────────────────┘
+```
+
+Pada rancangan penerusan data, NodeMCU terhubung langsung ke Wi-Fi `QuotaNode-Gateway` yang dibuat ESP32 WROVER. Gateway mengirim data sensor ke server milik `NODE-001` lewat jaringan seluler by.U. Dashboard QuotaNode menampilkan telemetri gateway melalui API Flask di Vercel.
+
 ## Progres perangkat
 
 - ESP32 WROVER mengendalikan modem A7670E untuk membaca sisa kuota SIM by.U lewat USSD. Pada uji perangkat, gateway mengirim hasil pembacaan lewat HTTPS dan API QuotaNode merespons HTTP `201`.
