@@ -8,7 +8,7 @@
   <meta name="color-scheme" content="light">
   <title>QuotaNode | {% if demo_mode %}Demo · Data Dummy{% else %}Monitoring IoT{% endif %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='gateway-2') }}">
-  <script src="{{ url_for('static', filename='js/script.js', v='gateway-2') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/script.js', v='gateway-3') }}" defer></script>
 </head>
 <body data-demo-mode="{{ 'true' if demo_mode else 'false' }}" data-simulation-server="{{ 'true' if simulation else 'false' }}">
   {% macro icon(name) -%}
@@ -101,7 +101,7 @@
           <div class="card-heading"><h2 id="validity-heading">Masa aktif paket</h2>{{ icon('calendar') }}</div>
           <p id="expiry" class="expiry-value">Memuat…</p>
           <p><span id="expiry-status" class="badge" hidden></span></p>
-          <p class="metric-description quota-caption">{% if demo_mode %}Masa aktif contoh untuk pengujian.{% else %}Tanggal dari cek sukses terakhir.{% endif %}</p>
+          <p id="expiry-note" class="metric-description quota-caption"></p>
           <div class="card-note">
             <p id="check-label" class="field-label">Pemeriksaan USSD</p>
             <p class="check-badge"><span id="check-status" class="badge text-bg-secondary">Memuat…</span></p>
@@ -124,13 +124,13 @@
 
       <section class="panel history-panel" id="history" aria-labelledby="history-heading">
         <div class="section-heading"><div><p class="overline">AKTIVITAS NODE</p><h2 id="history-heading">{% if demo_mode %}Riwayat data dummy{% else %}Riwayat monitoring terakhir{% endif %}</h2></div><span class="count-label"><span id="history-count">0</span> / 10 observasi</span></div>
-        <p class="section-description" id="history-description">Terbaru dahulu · Waktu dalam WIB · {% if demo_mode %}Status koneksi dan cek merupakan skenario pengujian.{% else %}Status berlaku saat observasi.{% endif %}</p>
+        <p class="section-description" id="history-description">Laporan terbaru ditampilkan lebih dulu. Semua waktu dalam WIB.</p>
         <div class="history-table-wrap" tabindex="0" role="region" aria-label="Tabel riwayat; geser untuk melihat semua kolom">
           <table aria-describedby="history-description">
             <caption class="sr-only">Aktivitas gateway dan hasil setiap laporan.</caption>
             <thead><tr>
               <th scope="col">Diterima (WIB)</th><th scope="col">Node ID</th>
-              <th scope="col">Koneksi{% if demo_mode %} simulasi{% endif %}</th><th scope="col">Operator</th>
+              <th scope="col">Sumber</th><th scope="col">Operator</th>
               <th scope="col">Sinyal</th><th scope="col">Sisa kuota</th>
               <th scope="col">Aktivitas</th><th scope="col">Hasil</th>
               <th scope="col">Cek sukses (WIB)</th><th scope="col">Masa aktif</th>
@@ -139,13 +139,13 @@
           </table>
         </div>
         <ul id="history-cards" class="history-cards" aria-label="Riwayat monitoring"></ul>
-        <p class="history-footnote">{{ icon('info') }}Heartbeat berhasil berarti server menerima laporan gateway. Kolom cek sukses menunjukkan kapan server menerima hasil kuota terakhir.</p>
+        <p class="history-footnote">{{ icon('info') }}Heartbeat menandakan server menerima laporan tanpa hasil cek kuota baru. Kolom Cek sukses menunjukkan waktu penerimaan hasil kuota terakhir yang berhasil.</p>
       </section>
 
       <details class="guide panel" id="guide"><summary>{{ icon('info') }}Cara membaca dashboard<span class="guide-hint">Lihat panduan</span></summary><div class="guide-grid">
         {% if demo_mode %}<div><h3>Tahap pengembangan</h3><p>Dashboard masih dalam tahap demo. Semua angka dan status adalah data dummy atau data uji. A7670E merupakan target integrasi; pembacaan kuota modem belum terhubung ke aplikasi ini.</p></div>{% endif %}
-        <div><h3>Koneksi dan cek kuota</h3><p>{% if demo_mode %}Online pada riwayat hanya status simulasi. Nantinya, {% endif %}status terhubung dihitung dari heartbeat dalam 180 detik terakhir. Status koneksi tidak membuktikan kuota masih tersedia.</p></div>
-        <div><h3>Perhatikan usia data</h3><p>Jika cek gagal, lihat waktu cek sukses terakhir. Dashboard menampilkan nilai sebelumnya jika tersedia. Sisa hari dihitung dari tanggal server dalam WIB.</p></div>
+        <div><h3>Koneksi dan cek kuota</h3><p>Status Online di ringkasan menunjukkan bahwa server menerima heartbeat dalam 180 detik terakhir. Riwayat mencatat laporan yang diterima.</p></div>
+        <div><h3>Perhatikan usia data</h3><p>Jika cek gagal, lihat waktu cek sukses terakhir. Tanggal masa aktif mengikuti laporan perangkat. Selisih hari dihitung menurut kalender WIB. Jam berakhirnya paket tidak tersedia di dashboard.</p></div>
         <div><h3>Arti indikator kuota</h3><p>Kuota aman di atas 2 GB, menipis pada 1–2 GB, dan kritis di bawah 1 GB. Nol berarti kuota habis. “Belum diketahui” berarti nilainya belum tersedia.</p></div>
         <div><h3>Refresh dan perintah modem</h3><p>Refresh hanya mengambil data yang sudah tersimpan di server. Tidak ada AT Command atau USSD yang dikirim dari tombol ini. Dashboard belum menyediakan perintah cek kuota manual.</p></div>
         {% if simulation %}<div><h3>Tentang simulasi</h3><p>Data sintetis memakai database sementara terpisah, dihapus saat simulator ditutup normal. Simulasi tidak mengirim heartbeat otomatis dan bukan data penelitian.</p></div>{% endif %}

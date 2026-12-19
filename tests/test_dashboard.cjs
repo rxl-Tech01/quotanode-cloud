@@ -64,7 +64,7 @@ test("demo Online data never claims hardware connection, including after refresh
   assert.equal(elements.get("quota-status").textContent, "Aman (contoh)");
   assert.equal(elements.get("check-status").textContent, "Berhasil (simulasi)");
   const cells = elements.get("history-body").children[0].children;
-  assert.equal(cells[2].children[0].textContent, "Online (simulasi)");
+  assert.equal(cells[2].textContent, "Simulasi");
   assert.equal(cells[6].textContent, "Cek simulasi");
   assert.equal(cells[7].children[0].textContent, "Berhasil (simulasi)");
   context.reading.hasData = false;
@@ -111,7 +111,7 @@ test("failed check retains zero and its successful reading time in card and hist
   assert.match(elements.get("quota-age").textContent, /2 jam/);
   const cells = elements.get("history-body").children[0].children;
   assert.equal(cells.length, 10);
-  assert.equal(cells[2].children[0].textContent, "Online");
+  assert.equal(cells[2].textContent, "Belum diketahui");
   assert.equal(cells[5].textContent, "0.0 GB");
   assert.equal(cells[6].textContent, "Cek USSD");
   assert.equal(cells[7].children[0].textContent, "Gagal");
@@ -181,7 +181,7 @@ test("refresh reads Fase 3 APIs and failed refresh preserves the last displayed 
   assert.equal(elements.get("provider").textContent, "by.U");
   assert.equal(elements.get("quota").textContent, "2.367 GB");
   assert.equal(elements.get("expiry").textContent, "18 November 2026");
-  assert.equal(elements.get("expiry-status").textContent, "Kedaluwarsa");
+  assert.equal(elements.get("expiry-status").textContent, "Tanggal sudah lewat");
   assert.equal(elements.get("signal").textContent, "-51 dBm (CSQ 31)");
   assert.equal(elements.get("temp-row").hidden, false);
   assert.equal(elements.get("temperature").textContent, "29.5 °C");
@@ -222,7 +222,7 @@ test("empty hardware state displays Belum pernah menerima data and hides optiona
         })
       };
     }
-    return { ok: true, json: async () => ({ device_id: "QuotaNode-01", readings: [], server_time: "2026-11-26T05:00:00Z" }) };
+    return { ok: true, json: async () => ({ device_id: "QuotaNode-01", source: "hardware", readings: [], server_time: "2026-11-26T05:00:00Z" }) };
   };
   run("refreshing = false");
   await run("refreshData()");
@@ -238,10 +238,10 @@ test("expiry uses WIB calendar days, including midnight and year rollover", () =
   const { run } = dashboard();
   for (const [time, label] of [
     ["2026-12-28T16:59:59Z", "4 hari lagi"],
-    ["2026-12-28T17:00:00Z", "Segera berakhir · 3 hari lagi"],
-    ["2026-12-31T16:59:59Z", "Segera berakhir · 1 hari lagi"],
-    ["2026-12-31T17:00:00Z", "Berakhir hari ini"],
-    ["2027-01-01T17:00:00Z", "Kedaluwarsa"]
+    ["2026-12-28T17:00:00Z", "3 hari lagi"],
+    ["2026-12-31T16:59:59Z", "1 hari lagi"],
+    ["2026-12-31T17:00:00Z", "Hari ini (WIB)"],
+    ["2027-01-01T17:00:00Z", "Tanggal sudah lewat"]
   ]) {
     assert.equal(run(`packageExpiry("2027-01-01", "${time}").label`), label);
   }
@@ -256,6 +256,54 @@ test("quota thresholds include both bounds and preserve zero", () => {
     [2, "Menipis"], [2.001, "Aman"], [null, "Belum diketahui"]]) {
     assert.equal(run(`quotaStatus(${gb}).label`), label);
   }
+});
+
+test("USSD dates stay verbatim across WIB midnight, without inventing an expiry hour", () => {
+  const { context, run, elements } = dashboard();
+  context.reading = {
+    source: "hardware", nodeId: "gateway", hasData: true, status: "Online",
+    quota_check_status: "success", quota_checked_at: "2026-12-19T16:38:06Z",
+    received_at: "2026-12-19T16:38:06Z", server_time: "2026-12-19T17:05:53Z"
+  };
+  for (const [input, day] of [["20/12/2026", 20], ["2026-12-21", 21]]) {
+    context.reading.expiredDate = input;
+    run("renderDashboard(reading); renderHistory([reading])");
+    assert.equal(elements.get("expiry").textContent, day + " Desember 2026");
+    assert.equal(elements.get("history-body").children[0].children[9].textContent, day + " Desember 2026");
+    assert.equal(elements.get("validity-heading").textContent, "Masa aktif berdasarkan USSD");
+    assert.doesNotMatch(elements.get("expiry-status").textContent, /00:00|23:59|berakhir/i);
+  }
+});
+
+test("an old hardware heartbeat stays received on desktop and mobile", () => {
+  const { context, run, elements } = dashboard();
+  context.raw = {
+    server_time: "2026-12-19T17:06:36Z",
+    readings: [{ device_id: "gateway", received_at: "2026-12-19T17:02:07Z",
+      quota_status: "unknown", source: "hardware" }]
+  };
+  run("renderHistory(normalizeHistoryData(raw).readings)");
+  const cells = elements.get("history-body").children[0].children;
+  assert.equal(cells[2].textContent, "Hardware");
+  assert.equal(cells[7].children[0].textContent, "Diterima");
+  const mobile = elements.get("history-cards").children[0].children[1].children;
+  assert.equal(mobile[0].children[0].textContent, "Hardware");
+  assert.equal(mobile[1].children[0].textContent, "Diterima");
+});
+
+test("switching source clears stale data and rejects responses with mixed sources", async () => {
+  const { context, run, elements } = dashboard();
+  run('renderDashboard({quota: 2, status: "Online", hasData: true, received_at: null}); switchSource("simulation")');
+  assert.equal(elements.get("quota").textContent, "Belum diketahui");
+  assert.equal(elements.get("validity-heading").textContent, "Masa aktif simulasi");
+  context.fetch = async () => ({ ok: true, json: async () => ({
+    device_id: "gateway", source: "simulation", has_data: true, quota: 9,
+    received_at: "2026-12-19T17:00:00Z", server_time: "2026-12-19T17:00:00Z",
+    readings: [{ source: "hardware", received_at: "2026-12-19T17:00:00Z" }]
+  }) });
+  await run("refreshing = false; refreshData()");
+  assert.match(elements.get("refresh-message").textContent, /Gagal/);
+  assert.equal(elements.get("quota").textContent, "Belum diketahui");
 });
 
 test("heartbeat and USSD are distinct, even after the successful row leaves history", () => {
@@ -278,7 +326,7 @@ test("heartbeat and USSD are distinct, even after the successful row leaves hist
   assert.equal(elements.get("expiry").textContent, "20 Desember 2026");
   const [heartbeat, ussd] = elements.get("history-body").children;
   assert.equal(heartbeat.children[6].textContent, "Heartbeat");
-  assert.equal(heartbeat.children[7].children[0].textContent, "Berhasil");
+  assert.equal(heartbeat.children[7].children[0].textContent, "Diterima");
   assert.equal(ussd.children[6].textContent, "Cek USSD");
   assert.equal(elements.get("history-cards").children[0].children[1].children[1].textContent, "Heartbeat");
   context.rows = [context.data];

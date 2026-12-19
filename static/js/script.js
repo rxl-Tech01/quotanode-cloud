@@ -85,7 +85,7 @@ function quotaAge(checkedAt, serverTime) {
 function activity(reading) {
   const heartbeat = reading.quota_check_status === "unknown";
   const failed = reading.quota_check_status === "failed";
-  const label = failed ? "Gagal" : "Berhasil";
+  const label = heartbeat ? "Diterima" : failed ? "Gagal" : "Berhasil";
   return {
     name: heartbeat ? "Heartbeat" : isSimView() ? "Cek simulasi" : "Cek USSD",
     result: isSimView() ? `${label} (simulasi)` : label,
@@ -192,9 +192,9 @@ function packageExpiry(value, serverTime) {
   const parts = Object.fromEntries(wibCalendar.formatToParts(new Date(serverTime))
     .map(part => [part.type, part.value]));
   const days = (expiry - Date.UTC(parts.year, parts.month - 1, parts.day)) / 86400000;
-  if (days < 0) return { date, label: "Kedaluwarsa", color: "danger" };
-  if (days === 0) return { date, label: "Berakhir hari ini", color: "danger" };
-  if (days <= 3) return { date, label: `Segera berakhir · ${days} hari lagi`, color: "warning" };
+  if (days < 0) return { date, label: "Tanggal sudah lewat", color: "danger" };
+  if (days === 0) return { date, label: "Hari ini (WIB)", color: "warning" };
+  if (days <= 3) return { date, label: `${days} hari lagi`, color: "warning" };
   return { date, label: `${days} hari lagi`, color: "success" };
 }
 
@@ -297,7 +297,7 @@ function normalizeLatestData(raw, statusResp = null) {
   };
 }
 
-function normalizeHistoryData(raw, timeoutSec = 180) {
+function normalizeHistoryData(raw) {
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.readings)) {
     throw new Error("Format riwayat tidak valid.");
   }
@@ -314,7 +314,8 @@ function normalizeHistoryData(raw, timeoutSec = 180) {
     readings: raw.readings.map(r => ({
       nodeId: r.device_id ?? raw.device_id ?? "QuotaNode-01",
       hasData: true,
-      status_at_observation: computeObservationStatus(r.received_at, serverTime, timeoutSec),
+      // Umur laporan tidak menunjukkan kondisi koneksi saat laporan diterima.
+      status_at_observation: "Unknown",
       provider: r.operator ?? null,
       quota: r.quota ?? null,
       signal: r.signal ?? null,
@@ -450,6 +451,9 @@ function renderDashboard(data, summary = quotaSummary(data, [])) {
       ? `${["", "Sangat lemah", "Lemah", "Sedang", "Kuat"][level]} · ${level}/4 bar`
       : "0/4 bar · Sinyal tidak tersedia",
     quota: formatQuota(summary.quota),
+    "validity-heading": sim ? "Masa aktif simulasi" : "Masa aktif berdasarkan USSD",
+    "expiry-note": sim ? "Tanggal contoh untuk pengujian."
+      : "Tanggal dari cek sukses terakhir. Lihat aplikasi operator untuk jam berakhirnya paket.",
     expiry: expiry.date,
     "expiry-status": sim && expiry.label ? `${expiry.label} (contoh)` : expiry.label,
     "heartbeat-label": sim ? "Laporan simulasi terakhir" : "Heartbeat terakhir",
@@ -509,6 +513,11 @@ function renderDashboard(data, summary = quotaSummary(data, [])) {
 }
 
 // 6. Riwayat observasi: tabel desktop dan kartu mobile
+function historySource(reading) {
+  if (isSimView() || reading.source === "simulation") return "Simulasi";
+  return reading.source === "hardware" ? "Hardware" : "Belum diketahui";
+}
+
 function renderHistory(history) {
   const historyJSON = JSON.stringify(history);
   if (historyJSON === lastHistoryJSON) {
@@ -542,7 +551,7 @@ function renderHistory(history) {
     const values = [
       formatTime(reading.received_at),
       reading.nodeId,
-      deviceLabel(reading.status_at_observation),
+      historySource(reading),
       reading.provider ?? "Belum diketahui",
       sigStr,
       formatQuota(reading.quota),
@@ -554,12 +563,7 @@ function renderHistory(history) {
 
     for (const [index, value] of values.entries()) {
       const cell = document.createElement("td");
-      if (index === 2) {
-        const badge = document.createElement("span");
-        badge.className = statusClass(reading.status_at_observation);
-        badge.textContent = value;
-        cell.appendChild(badge);
-      } else if (index === 7) {
+      if (index === 7) {
         const badge = document.createElement("span");
         badge.className = event.badge;
         badge.textContent = value;
@@ -602,17 +606,14 @@ function renderMobileHistory(history) {
     const statuses = document.createElement("div");
     statuses.className = "history-card-statuses";
 
-    const connection = textElement("p", "Koneksi");
-    connection.appendChild(textElement("span",
-      deviceLabel(reading.status_at_observation),
-      statusClass(reading.status_at_observation)
-    ));
+    const source = textElement("p", "Sumber");
+    source.appendChild(textElement("span", historySource(reading), "badge text-bg-secondary"));
 
     const event = activity(reading);
     const check = textElement("p", event.name);
     check.appendChild(textElement("span", event.result, event.badge));
 
-    statuses.appendChild(connection);
+    statuses.appendChild(source);
     statuses.appendChild(check);
     card.appendChild(statuses);
 
@@ -797,6 +798,7 @@ async function refreshData() {
     return;
   }
   refreshing = true;
+  const requestedSource = currentSource;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -828,11 +830,15 @@ async function refreshData() {
         getNodeData(`/api/data/history?source=${currentSource}&limit=${HISTORY_LIMIT}`, controller.signal)
       ]);
 
+      if (requestedSource !== currentSource) return;
+      if (rawLatest.source !== requestedSource || rawHistory.source !== requestedSource ||
+          rawHistory.readings.some(row => row.source !== requestedSource)) {
+        throw new Error("Sumber laporan tidak sesuai pilihan.");
+      }
       data = normalizeLatestData(rawLatest, statusResp);
       validateNodeData(data);
 
-      const timeoutSec = statusResp?.heartbeat_timeout_seconds ?? 180;
-      history = normalizeHistoryData(rawHistory, timeoutSec);
+      history = normalizeHistoryData(rawHistory);
       validateHistoryData(history);
     }
 
@@ -842,6 +848,7 @@ async function refreshData() {
     hasRenderedData = data.hasData || history.readings.length > 0;
     message.textContent = buildRefreshMessage(data, summary);
   } catch (error) {
+    if (requestedSource !== currentSource) return;
     message.classList.add("is-error");
     message.textContent = hasRenderedData
       ? "Gagal mengambil data. Data sebelumnya tetap ditampilkan. Silakan coba lagi."
@@ -850,6 +857,7 @@ async function refreshData() {
     clearTimeout(timeout);
     refreshing = false;
     button.disabled = false;
+    if (requestedSource !== currentSource) refreshData();
   }
 }
 
@@ -869,7 +877,11 @@ function switchSource(nextSource) {
     }
     window.history.replaceState({}, "", url.toString());
   }
-  syncSourceChrome();
+  renderDashboard({
+    nodeId: "—", hasData: false, status: "Unknown", received_at: null,
+    quota_check_status: "unknown", source: currentSource
+  });
+  renderHistory([]);
   refreshData();
 }
 
