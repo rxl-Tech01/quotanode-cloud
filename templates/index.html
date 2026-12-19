@@ -7,8 +7,8 @@
   <meta name="theme-color" content="#0f172a">
   <meta name="color-scheme" content="light">
   <title>QuotaNode | {% if demo_mode %}Demo · Data Dummy{% else %}Monitoring IoT{% endif %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='stitch-20261101') }}">
-  <script src="{{ url_for('static', filename='js/script.js', v='stitch-20261101') }}" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='gateway-2') }}">
+  <script src="{{ url_for('static', filename='js/script.js', v='gateway-2') }}" defer></script>
 </head>
 <body data-demo-mode="{{ 'true' if demo_mode else 'false' }}" data-simulation-server="{{ 'true' if simulation else 'false' }}">
   {% macro icon(name) -%}
@@ -75,11 +75,14 @@
       <!-- ID tetap menjadi penghubung antara HTML dan data dari API. -->
       <section class="dashboard-grid" aria-label="Ringkasan perangkat, jaringan, kuota, dan masa aktif">
         <article class="panel metric-card device-panel" aria-labelledby="device-heading">
-          <div class="card-heading"><h2 id="device-heading">Status node</h2>{{ icon('node') }}</div>
+          <div class="card-heading"><h2 id="device-heading">Status Gateway</h2>{{ icon('node') }}</div>
           <p id="node-id" class="node-name">Memuat…</p>
           <p class="status-line"><span id="device-status" class="badge text-bg-secondary">{% if demo_mode %}Hardware belum terhubung{% else %}Belum pernah menerima data{% endif %}</span></p>
           <dl class="device-fields"><div><dt>Target modem</dt><dd>A7670E</dd></div><div><dt>{% if demo_mode %}Sumber data{% else %}Koneksi{% endif %}</dt><dd id="connection-rule">{% if demo_mode %}Dummy / pengujian{% else %}Heartbeat ≤ 180 dtk{% endif %}</dd></div><div id="temp-row" hidden><dt>Suhu</dt><dd id="temperature">—</dd></div><div id="hum-row" hidden><dt>Kelembapan</dt><dd id="humidity">—</dd></div></dl>
-          <p class="metric-description card-footnote">Status heartbeat dan hasil cek kuota ditampilkan secara terpisah.</p>
+          <div class="card-note">
+            <p id="heartbeat-label" class="field-label">Heartbeat terakhir</p>
+            <p id="heartbeat-time" class="data-time">Memuat…</p>
+          </div>
         </article>
         <article class="panel metric-card network-panel" aria-labelledby="network-heading">
           <div class="card-heading"><h2 id="network-heading">Operator &amp; sinyal</h2>{{ icon('signal') }}</div>
@@ -96,8 +99,14 @@
         </article>
         <article class="panel metric-card validity-panel" aria-labelledby="validity-heading">
           <div class="card-heading"><h2 id="validity-heading">Masa aktif paket</h2>{{ icon('calendar') }}</div>
-          <p id="expiry" class="expiry-value">Belum diketahui</p><p class="metric-description">{% if demo_mode %}Masa aktif contoh untuk pengujian.{% else %}Masa aktif dari cek sukses terakhir.{% endif %}</p>
-          <div class="card-note"><p class="field-label">Hasil laporan cek terakhir</p><p class="check-badge"><span id="check-status" class="badge text-bg-secondary">Belum diketahui</span></p><p id="quota-check" class="metric-description">Belum ada hasil cek kuota yang terkonfirmasi.</p></div>
+          <p id="expiry" class="expiry-value">Memuat…</p>
+          <p><span id="expiry-status" class="badge" hidden></span></p>
+          <p class="metric-description quota-caption">{% if demo_mode %}Masa aktif contoh untuk pengujian.{% else %}Tanggal dari cek sukses terakhir.{% endif %}</p>
+          <div class="card-note">
+            <p id="check-label" class="field-label">Pemeriksaan USSD</p>
+            <p class="check-badge"><span id="check-status" class="badge text-bg-secondary">Memuat…</span></p>
+            <p id="quota-check" class="metric-description"></p>
+          </div>
         </article>
       </section>
       <div class="update-strip">{{ icon('info') }}<p id="refresh-message" role="status" aria-live="polite" aria-atomic="true">Menyiapkan data node.</p></div>
@@ -116,16 +125,28 @@
       <section class="panel history-panel" id="history" aria-labelledby="history-heading">
         <div class="section-heading"><div><p class="overline">AKTIVITAS NODE</p><h2 id="history-heading">{% if demo_mode %}Riwayat data dummy{% else %}Riwayat monitoring terakhir{% endif %}</h2></div><span class="count-label"><span id="history-count">0</span> / 10 observasi</span></div>
         <p class="section-description" id="history-description">Terbaru dahulu · Waktu dalam WIB · {% if demo_mode %}Status koneksi dan cek merupakan skenario pengujian.{% else %}Status berlaku saat observasi.{% endif %}</p>
-        <div class="history-table-wrap" tabindex="0" role="region" aria-label="Tabel riwayat; geser untuk melihat semua kolom"><table aria-describedby="history-description"><caption class="sr-only">Kuota dapat berasal dari cek sukses sebelumnya. Setiap baris tidak selalu berarti cek baru.</caption><thead><tr><th scope="col">Diterima (WIB)</th><th scope="col">Node ID</th><th scope="col">Koneksi{% if demo_mode %} simulasi{% endif %}</th><th scope="col">Operator</th><th scope="col">Sinyal</th><th scope="col">Sisa kuota</th><th scope="col">Cek terakhir</th><th scope="col">Cek sukses (WIB)</th><th scope="col">Masa aktif</th></tr></thead><tbody id="history-body"></tbody></table></div>
+        <div class="history-table-wrap" tabindex="0" role="region" aria-label="Tabel riwayat; geser untuk melihat semua kolom">
+          <table aria-describedby="history-description">
+            <caption class="sr-only">Aktivitas gateway dan hasil setiap laporan.</caption>
+            <thead><tr>
+              <th scope="col">Diterima (WIB)</th><th scope="col">Node ID</th>
+              <th scope="col">Koneksi{% if demo_mode %} simulasi{% endif %}</th><th scope="col">Operator</th>
+              <th scope="col">Sinyal</th><th scope="col">Sisa kuota</th>
+              <th scope="col">Aktivitas</th><th scope="col">Hasil</th>
+              <th scope="col">Cek sukses (WIB)</th><th scope="col">Masa aktif</th>
+            </tr></thead>
+            <tbody id="history-body"></tbody>
+          </table>
+        </div>
         <ul id="history-cards" class="history-cards" aria-label="Riwayat monitoring"></ul>
-        <p class="history-footnote">{{ icon('info') }}Kuota dan hasil cek dapat berasal dari laporan sebelumnya, termasuk saat hanya menerima heartbeat.</p>
+        <p class="history-footnote">{{ icon('info') }}Heartbeat berhasil berarti server menerima laporan gateway. Kolom cek sukses menunjukkan kapan server menerima hasil kuota terakhir.</p>
       </section>
 
       <details class="guide panel" id="guide"><summary>{{ icon('info') }}Cara membaca dashboard<span class="guide-hint">Lihat panduan</span></summary><div class="guide-grid">
         {% if demo_mode %}<div><h3>Tahap pengembangan</h3><p>Dashboard masih dalam tahap demo. Semua angka dan status adalah data dummy atau data uji. A7670E merupakan target integrasi; pembacaan kuota modem belum terhubung ke aplikasi ini.</p></div>{% endif %}
         <div><h3>Koneksi dan cek kuota</h3><p>{% if demo_mode %}Online pada riwayat hanya status simulasi. Nantinya, {% endif %}status terhubung dihitung dari heartbeat dalam 180 detik terakhir. Status koneksi tidak membuktikan kuota masih tersedia.</p></div>
-        <div><h3>Perhatikan usia data</h3><p>Cek gagal mempertahankan nilai dan waktu sukses terakhir. Waktu cek adalah waktu laporan diterima server. Umur pembacaan dihitung saat layar diperbarui.</p></div>
-        <div><h3>Arti indikator kuota</h3><p>Aman: lebih dari 2 GB. Peringatan: 1–2 GB. Kritis: kurang dari 1 GB. Nol berarti kuota habis; “Belum diketahui” berarti nilainya belum tersedia.</p></div>
+        <div><h3>Perhatikan usia data</h3><p>Jika cek gagal, lihat waktu cek sukses terakhir. Dashboard menampilkan nilai sebelumnya jika tersedia. Sisa hari dihitung dari tanggal server dalam WIB.</p></div>
+        <div><h3>Arti indikator kuota</h3><p>Kuota aman di atas 2 GB, menipis pada 1–2 GB, dan kritis di bawah 1 GB. Nol berarti kuota habis. “Belum diketahui” berarti nilainya belum tersedia.</p></div>
         <div><h3>Refresh dan perintah modem</h3><p>Refresh hanya mengambil data yang sudah tersimpan di server. Tidak ada AT Command atau USSD yang dikirim dari tombol ini. Dashboard belum menyediakan perintah cek kuota manual.</p></div>
         {% if simulation %}<div><h3>Tentang simulasi</h3><p>Data sintetis memakai database sementara terpisah, dihapus saat simulator ditutup normal. Simulasi tidak mengirim heartbeat otomatis dan bukan data penelitian.</p></div>{% endif %}
       </div></details>

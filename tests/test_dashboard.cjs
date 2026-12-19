@@ -65,7 +65,8 @@ test("demo Online data never claims hardware connection, including after refresh
   assert.equal(elements.get("check-status").textContent, "Berhasil (simulasi)");
   const cells = elements.get("history-body").children[0].children;
   assert.equal(cells[2].children[0].textContent, "Online (simulasi)");
-  assert.equal(cells[6].children[0].textContent, "Berhasil (simulasi)");
+  assert.equal(cells[6].textContent, "Cek simulasi");
+  assert.equal(cells[7].children[0].textContent, "Berhasil (simulasi)");
   context.reading.hasData = false;
   context.reading.status = "Unknown";
   run("renderDashboard(reading)");
@@ -109,11 +110,12 @@ test("failed check retains zero and its successful reading time in card and hist
   assert.match(elements.get("quota-time").textContent, /07[.:]00[.:]00 WIB/);
   assert.match(elements.get("quota-age").textContent, /2 jam/);
   const cells = elements.get("history-body").children[0].children;
-  assert.equal(cells.length, 9);
+  assert.equal(cells.length, 10);
   assert.equal(cells[2].children[0].textContent, "Online");
   assert.equal(cells[5].textContent, "0.0 GB");
-  assert.equal(cells[6].children[0].textContent, "Gagal");
-  assert.match(cells[7].textContent, /07[.:]00[.:]00 WIB/);
+  assert.equal(cells[6].textContent, "Cek USSD");
+  assert.equal(cells[7].children[0].textContent, "Gagal");
+  assert.match(cells[8].textContent, /07[.:]00[.:]00 WIB/);
   const card = elements.get("history-cards").children[0];
   assert.equal(card.children[0].children[1].textContent, "0.0 GB");
   assert.equal(card.children[1].children[1].children[0].textContent, "Gagal");
@@ -128,7 +130,7 @@ test("failed check retains zero and its successful reading time in card and hist
   assert.equal(updatedDetail.children[1].children[3].textContent, "<script>example</script>");
   assert.match(updatedDetail.children[1].children[7].textContent, /07[.:]00[.:]00 WIB/);
   run("renderHistory([])");
-  assert.equal(elements.get("history-body").children[0].children[0].colSpan, 9);
+  assert.equal(elements.get("history-body").children[0].children[0].colSpan, 10);
   assert.match(elements.get("history-cards").children[0].textContent, /Belum ada riwayat/);
 });
 
@@ -178,7 +180,8 @@ test("refresh reads Fase 3 APIs and failed refresh preserves the last displayed 
   assert.equal(elements.get("device-status").textContent, "Online");
   assert.equal(elements.get("provider").textContent, "by.U");
   assert.equal(elements.get("quota").textContent, "2.367 GB");
-  assert.equal(elements.get("expiry").textContent, "18/11/2026");
+  assert.equal(elements.get("expiry").textContent, "18 November 2026");
+  assert.equal(elements.get("expiry-status").textContent, "Kedaluwarsa");
   assert.equal(elements.get("signal").textContent, "-51 dBm (CSQ 31)");
   assert.equal(elements.get("temp-row").hidden, false);
   assert.equal(elements.get("temperature").textContent, "29.5 °C");
@@ -224,9 +227,77 @@ test("empty hardware state displays Belum pernah menerima data and hides optiona
   run("refreshing = false");
   await run("refreshData()");
   assert.equal(elements.get("device-status").textContent, "Belum pernah menerima data");
+  assert.equal(elements.get("check-status").textContent, "Menunggu pemeriksaan");
+  assert.equal(elements.get("expiry-status").hidden, true);
   assert.equal(elements.get("quota").textContent, "Belum diketahui");
   assert.equal(elements.get("temp-row").hidden, true);
   assert.equal(elements.get("hum-row").hidden, true);
+});
+
+test("expiry uses WIB calendar days, including midnight and year rollover", () => {
+  const { run } = dashboard();
+  for (const [time, label] of [
+    ["2026-12-28T16:59:59Z", "4 hari lagi"],
+    ["2026-12-28T17:00:00Z", "Segera berakhir · 3 hari lagi"],
+    ["2026-12-31T16:59:59Z", "Segera berakhir · 1 hari lagi"],
+    ["2026-12-31T17:00:00Z", "Berakhir hari ini"],
+    ["2027-01-01T17:00:00Z", "Kedaluwarsa"]
+  ]) {
+    assert.equal(run(`packageExpiry("2027-01-01", "${time}").label`), label);
+  }
+  assert.equal(run('packageExpiry("2026-02-30", "2026-02-28T00:00:00Z").label'), "");
+  assert.equal(run('packageExpiry("2026-12-20", null).label'), "");
+  assert.equal(run('packageExpiry("24 Oktober 2026").date'), "24 Oktober 2026");
+});
+
+test("quota thresholds include both bounds and preserve zero", () => {
+  const { run } = dashboard();
+  for (const [gb, label] of [[0, "Kritis"], [0.999, "Kritis"], [1, "Menipis"],
+    [2, "Menipis"], [2.001, "Aman"], [null, "Belum diketahui"]]) {
+    assert.equal(run(`quotaStatus(${gb}).label`), label);
+  }
+});
+
+test("heartbeat and USSD are distinct, even after the successful row leaves history", () => {
+  const { run, context, elements } = dashboard();
+  const checked = "2026-12-19T16:34:28Z";
+  const latest = "2026-12-19T16:36:28Z";
+  context.data = {
+    hasData: true, nodeId: "NODE-001", status: "Online", status_at_observation: "Online",
+    source: "hardware", quota: 6.892, expiredDate: "2026-12-20", signal: 31,
+    quota_check_status: "unknown", quota_checked_at: checked,
+    received_at: latest, heartbeat_at: latest, server_time: latest
+  };
+  const success = { ...context.data, received_at: checked, quota_check_status: "success" };
+  context.rows = [context.data, success];
+  const render = () => run("renderDashboard(data, quotaSummary(data, rows)); renderHistory(rows)");
+  render();
+  assert.match(elements.get("heartbeat-time").textContent, /23[.:]36[.:]28 WIB/);
+  assert.match(elements.get("quota-time").textContent, /23[.:]34[.:]28 WIB/);
+  assert.equal(elements.get("check-status").textContent, "Berhasil");
+  assert.equal(elements.get("expiry").textContent, "20 Desember 2026");
+  const [heartbeat, ussd] = elements.get("history-body").children;
+  assert.equal(heartbeat.children[6].textContent, "Heartbeat");
+  assert.equal(heartbeat.children[7].children[0].textContent, "Berhasil");
+  assert.equal(ussd.children[6].textContent, "Cek USSD");
+  assert.equal(elements.get("history-cards").children[0].children[1].children[1].textContent, "Heartbeat");
+  context.rows = [context.data];
+  render();
+  assert.equal(elements.get("check-status").textContent, "Cek sukses tercatat");
+  assert.doesNotMatch(run("buildRefreshMessage(data)"), /belum diketahui|Menunggu/);
+
+  const failure = { ...success, quota_check_status: "failed", received_at: "2026-12-19T16:35:28Z", quota: null };
+  context.data.quota = null;
+  context.rows = [context.data, failure, success];
+  render();
+  assert.equal(elements.get("check-status").textContent, "Gagal");
+  assert.equal(elements.get("quota").textContent, "6.892 GB");
+  assert.match(run("buildRefreshMessage(data, quotaSummary(data, rows))"), /cek sukses sebelumnya/);
+  context.rows = [{ ...failure, source: "simulation" }, { ...failure, nodeId: "OTHER" },
+    { ...success, quota_checked_at: "2026-12-18T16:34:28Z" }];
+  render();
+  assert.equal(elements.get("check-status").textContent, "Cek sukses tercatat");
+  assert.equal(elements.get("quota").textContent, "Belum diketahui");
 });
 
 test("an unavailable API on first load reports failure without inventing measurements", async () => {

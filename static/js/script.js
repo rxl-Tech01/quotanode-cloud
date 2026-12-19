@@ -82,14 +82,15 @@ function quotaAge(checkedAt, serverTime) {
   return `Umur sejak cek sukses: ${age} (saat pembaruan layar).`;
 }
 
-function checkLabel(status) {
-  const label = {
-    unknown: "Belum diketahui",
-    success: "Berhasil",
-    failed: "Gagal"
-  }[status] ?? "Belum diketahui";
-
-  return isSimView() && status !== "unknown" ? `${label} (simulasi)` : label;
+function activity(reading) {
+  const heartbeat = reading.quota_check_status === "unknown";
+  const failed = reading.quota_check_status === "failed";
+  const label = failed ? "Gagal" : "Berhasil";
+  return {
+    name: heartbeat ? "Heartbeat" : isSimView() ? "Cek simulasi" : "Cek USSD",
+    result: isSimView() ? `${label} (simulasi)` : label,
+    badge: checkClass(failed ? "failed" : "success")
+  };
 }
 
 function deviceLabel(status) {
@@ -164,22 +165,67 @@ function quotaStatus(quota) {
     return { label: "Aman", color: "success" };
   }
   if (quota >= 1) {
-    return { label: "Peringatan", color: "warning" };
+    return { label: "Menipis", color: "warning" };
   }
   return { label: "Kritis", color: "danger" };
 }
 
-function quotaCheckMessage(status) {
-  if (isSimView()) {
-    return "Hasil skenario pengujian, belum ada cek kuota melalui modem.";
+const dateLabel = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric", month: "long", year: "numeric", timeZone: "UTC"
+});
+const wibCalendar = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric", month: "numeric", year: "numeric", timeZone: "Asia/Jakarta"
+});
+
+// Tanggal paket adalah hari kalender. Bandingkan dengan tanggal server di WIB.
+function packageExpiry(value, serverTime) {
+  const unavailable = { date: value || "Belum tersedia", label: "", color: "secondary" };
+  if (!value) return unavailable;
+  const iso = value.replace(/^(\d{2})\/(\d{2})\/(\d{4})$/, "$3-$2-$1");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return unavailable;
+  const expiry = Date.parse(iso);
+  if (!Number.isFinite(expiry) || new Date(expiry).toISOString().slice(0, 10) !== iso) {
+    return { ...unavailable, date: "Tanggal tidak valid" };
   }
-  if (status === "failed") {
-    return "Pembaruan gagal. Periksa waktu dan nilai terakhir yang tersedia.";
+  const date = dateLabel.format(expiry);
+  if (!Number.isFinite(Date.parse(serverTime))) return { ...unavailable, date };
+  const parts = Object.fromEntries(wibCalendar.formatToParts(new Date(serverTime))
+    .map(part => [part.type, part.value]));
+  const days = (expiry - Date.UTC(parts.year, parts.month - 1, parts.day)) / 86400000;
+  if (days < 0) return { date, label: "Kedaluwarsa", color: "danger" };
+  if (days === 0) return { date, label: "Berakhir hari ini", color: "danger" };
+  if (days <= 3) return { date, label: `Segera berakhir · ${days} hari lagi`, color: "warning" };
+  return { date, label: `${days} hari lagi`, color: "success" };
+}
+
+// Riwayat terbaru dahulu. Heartbeat tidak membuktikan hasil percobaan USSD baru.
+function quotaSummary(data, readings) {
+  const checked = data.quota_checked_at;
+  const matching = readings.filter(row => row.nodeId === data.nodeId &&
+    (row.source ?? data.source) === data.source &&
+    Date.parse(row.received_at) <= Date.parse(data.received_at));
+  let attempt = data;
+  if (data.quota_check_status === "unknown") {
+    attempt = matching.find(row => {
+      if (row.quota_check_status === "success") return checked && row.quota_checked_at === checked;
+      return row.quota_check_status === "failed" &&
+        (!checked || Date.parse(row.received_at) >= Date.parse(checked));
+    });
   }
-  if (status === "success") {
-    return "Laporan cek terakhir berhasil. Perhatikan umur pembacaan kuota.";
-  }
-  return "Belum ada hasil cek kuota yang terkonfirmasi.";
+  const previous = checked && matching.find(row =>
+    row.quota_checked_at === checked && Number.isFinite(row.quota));
+  const status = attempt?.quota_check_status ?? "unknown";
+  const label = attempt ? activity(attempt).result
+    : checked ? "Cek sukses tercatat" : "Menunggu pemeriksaan";
+  const message = isSimView() ? "Hasil simulasi tanpa pemeriksaan modem."
+    : attempt ? formatTime(attempt.received_at)
+    : checked ? "Heartbeat ini tidak memuat hasil USSD baru."
+    : "Belum ada hasil USSD yang tersedia.";
+  return {
+    status, label, message,
+    quota: data.quota ?? previous?.quota ?? null,
+    expiry: data.expiredDate ?? previous?.expiredDate ?? null
+  };
 }
 
 // 3. Validasi, normalisasi, dan pengambilan data API
@@ -384,10 +430,11 @@ function syncSourceChrome() {
   }
 }
 
-function renderDashboard(data) {
+function renderDashboard(data, summary = quotaSummary(data, [])) {
   syncSourceChrome();
   const level = signalLevel(data);
   const sim = isSimView();
+  const expiry = packageExpiry(summary.expiry, data.server_time);
   const values = {
     "node-id": data.nodeId,
     "device-status": demoMode
@@ -402,12 +449,16 @@ function renderDashboard(data) {
     "signal-label": level
       ? `${["", "Sangat lemah", "Lemah", "Sedang", "Kuat"][level]} · ${level}/4 bar`
       : "0/4 bar · Sinyal tidak tersedia",
-    quota: formatQuota(data.quota),
-    expiry: data.expiredDate ?? "Belum diketahui",
+    quota: formatQuota(summary.quota),
+    expiry: expiry.date,
+    "expiry-status": sim && expiry.label ? `${expiry.label} (contoh)` : expiry.label,
+    "heartbeat-label": sim ? "Laporan simulasi terakhir" : "Heartbeat terakhir",
+    "heartbeat-time": data.heartbeat_at ? formatTime(data.heartbeat_at) : "Belum ada laporan",
     "last-update": data.received_at === null ? "Belum ada data" : formatTime(data.received_at),
-    "check-status": checkLabel(data.quota_check_status),
-    "quota-time": formatTime(data.quota_checked_at),
-    "quota-check": quotaCheckMessage(data.quota_check_status),
+    "check-label": sim ? "Pemeriksaan simulasi" : "Pemeriksaan USSD",
+    "check-status": summary.label,
+    "quota-time": data.quota_checked_at ? formatTime(data.quota_checked_at) : "Belum ada cek sukses",
+    "quota-check": summary.message,
     "quota-age": quotaAge(data.quota_checked_at, data.server_time)
   };
 
@@ -436,16 +487,19 @@ function renderDashboard(data) {
   }
 
   const quotaBadge = document.getElementById("quota-status");
-  const quotaState = quotaStatus(data.quota);
-  quotaBadge.textContent = sim && data.quota !== null
+  const quotaState = quotaStatus(summary.quota);
+  quotaBadge.textContent = sim && summary.quota !== null
     ? `${quotaState.label} (contoh)`
     : quotaState.label;
   quotaBadge.className = `badge text-bg-${quotaState.color}`;
 
   document.getElementById("quota").className =
-    `quota-value${data.quota === null ? " is-unknown" : ""}`;
+    `quota-value${summary.quota === null ? " is-unknown" : ""}`;
+  const expiryBadge = document.getElementById("expiry-status");
+  expiryBadge.hidden = !expiry.label;
+  expiryBadge.className = `badge text-bg-${expiry.color}`;
   document.getElementById("check-status").className =
-    checkClass(data.quota_check_status);
+    checkClass(summary.status);
   document.getElementById("device-status").className =
     statusClass(demoMode ? "Unknown" : data.status);
 
@@ -467,7 +521,7 @@ function renderHistory(history) {
 
   if (!history.length) {
     const cell = document.createElement("td");
-    cell.colSpan = 9;
+    cell.colSpan = 10;
     cell.className = "empty-cell";
     cell.textContent = isSimView()
       ? "Belum ada riwayat simulasi."
@@ -484,6 +538,7 @@ function renderHistory(history) {
       ? "Belum diketahui"
       : (reading.signal >= 0 && reading.signal <= 31 ? `${dbm} dBm (CSQ ${reading.signal})` : `${dbm} dBm`);
 
+    const event = activity(reading);
     const values = [
       formatTime(reading.received_at),
       reading.nodeId,
@@ -491,9 +546,10 @@ function renderHistory(history) {
       reading.provider ?? "Belum diketahui",
       sigStr,
       formatQuota(reading.quota),
-      checkLabel(reading.quota_check_status),
-      formatTime(reading.quota_checked_at),
-      reading.expiredDate ?? "Belum diketahui"
+      event.name,
+      event.result,
+      reading.quota_checked_at ? formatTime(reading.quota_checked_at) : "—",
+      packageExpiry(reading.expiredDate).date
     ];
 
     for (const [index, value] of values.entries()) {
@@ -503,9 +559,9 @@ function renderHistory(history) {
         badge.className = statusClass(reading.status_at_observation);
         badge.textContent = value;
         cell.appendChild(badge);
-      } else if (index === 6) {
+      } else if (index === 7) {
         const badge = document.createElement("span");
-        badge.className = checkClass(reading.quota_check_status);
+        badge.className = event.badge;
         badge.textContent = value;
         cell.appendChild(badge);
       } else {
@@ -552,11 +608,9 @@ function renderMobileHistory(history) {
       statusClass(reading.status_at_observation)
     ));
 
-    const check = textElement("p", "Cek");
-    check.appendChild(textElement("span",
-      checkLabel(reading.quota_check_status),
-      checkClass(reading.quota_check_status)
-    ));
+    const event = activity(reading);
+    const check = textElement("p", event.name);
+    check.appendChild(textElement("span", event.result, event.badge));
 
     statuses.appendChild(connection);
     statuses.appendChild(check);
@@ -573,8 +627,8 @@ function renderMobileHistory(history) {
       ["Node", reading.nodeId],
       ["Operator", reading.provider ?? "Belum diketahui"],
       ["Sinyal", sigStr],
-      ["Cek sukses (WIB)", formatTime(reading.quota_checked_at)],
-      ["Masa aktif", reading.expiredDate ?? "Belum diketahui"]
+      ["Cek sukses (WIB)", reading.quota_checked_at ? formatTime(reading.quota_checked_at) : "—"],
+      ["Masa aktif", packageExpiry(reading.expiredDate).date]
     ];
     if (Number.isFinite(reading.temperature)) {
       detailRows.push(["Suhu", `${reading.temperature.toFixed(1)} °C`]);
@@ -704,7 +758,7 @@ function renderTrends(history) {
 }
 
 // 8. Pesan pembaruan dan alur refresh
-function buildRefreshMessage(data) {
+function buildRefreshMessage(data, summary = quotaSummary(data, [])) {
   const notices = [];
 
   if (demoMode) {
@@ -723,14 +777,14 @@ function buildRefreshMessage(data) {
     if (data.status === "Offline") {
       notices.push("Perangkat tidak terhubung atau melewati batas heartbeat 180 detik. Data terakhir mungkin usang.");
     }
-    if (data.quota_check_status === "failed") {
-      notices.push(data.quota_checked_at === null
-        ? "Cek kuota gagal. Belum ada waktu cek sukses yang diketahui."
-        : "Cek kuota gagal. Nilai dan waktu sukses terakhir dipertahankan."
+    if (summary.status === "failed") {
+      notices.push(summary.quota === null
+        ? "Cek USSD gagal. Nilai kuota belum tersedia."
+        : "Cek USSD gagal. Kuota yang tampil berasal dari cek sukses sebelumnya."
       );
     }
-    if (data.quota_check_status === "unknown") {
-      notices.push("Keberhasilan cek kuota belum diketahui.");
+    if (summary.status === "unknown" && !data.quota_checked_at) {
+      notices.push("Menunggu pemeriksaan USSD.");
     }
   }
 
@@ -782,10 +836,11 @@ async function refreshData() {
       validateHistoryData(history);
     }
 
-    renderDashboard(data);
+    const summary = quotaSummary(data, history.readings);
+    renderDashboard(data, summary);
     renderHistory(history.readings);
     hasRenderedData = data.hasData || history.readings.length > 0;
-    message.textContent = buildRefreshMessage(data);
+    message.textContent = buildRefreshMessage(data, summary);
   } catch (error) {
     message.classList.add("is-error");
     message.textContent = hasRenderedData
@@ -929,8 +984,8 @@ function initSidebar() {
 // 10. Inisialisasi halaman
 console.assert(
   quotaStatus(2.1).label === "Aman" &&
-  quotaStatus(2).label === "Peringatan" &&
-  quotaStatus(1).label === "Peringatan" &&
+  quotaStatus(2).label === "Menipis" &&
+  quotaStatus(1).label === "Menipis" &&
   quotaStatus(0.9).label === "Kritis" &&
   quotaStatus(0).label === "Kritis",
   "Status kuota harus sesuai batas 1 GB dan 2 GB."
