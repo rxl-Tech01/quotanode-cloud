@@ -12,3 +12,7 @@ __pycache__/
 *.py[cod]
 .ruff_cache/
 .vercel/
+/Firmware_ESP32/secrets.local.h
+/Firmware_ESP32/quotanode_esp32/secrets.local.h
+/Firmware_ESP32/quotanode_gateway_demo/secrets.local.h
+/Firmware_ESP32/quotanode_gateway_demo/gateway_tunnel.local.h
